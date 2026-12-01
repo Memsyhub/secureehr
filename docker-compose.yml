@@ -1,0 +1,41 @@
+# SecureEHR lab stack: web (Django) + db (PostgreSQL) + vault (server mode, file storage)
+# + alerts and checkpoint workers. Start: docker compose up -d --build
+# Then: python scripts/vault_bootstrap.py ; docker compose restart web alerts checkpoint
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: secureehr
+      POSTGRES_USER: secureehr
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U secureehr"], interval: 5s, retries: 10}
+
+  vault:
+    image: hashicorp/vault:1.17
+    command: ["vault", "server", "-config=/vault/config/config.hcl"]
+    cap_add: [IPC_LOCK]
+    volumes: [vaultdata:/vault/file, ./vault/config.hcl:/vault/config/config.hcl:ro]
+    ports: ["127.0.0.1:8200:8200"]   # host-only, for bootstrap
+
+  web: &app
+    build: .
+    env_file: [.env, secrets/app.env]
+    environment: {DB_HOST: db}
+    volumes: ["./data:/data:ro"]   # put Synthea CSV output in ./data/csv
+    depends_on: {db: {condition: service_healthy}, vault: {condition: service_started}}
+    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 3"
+    ports: ["127.0.0.1:8000:8000"]
+
+  alerts:
+    <<: *app
+    ports: []
+    command: python manage.py run_alerts --loop 60
+
+  checkpoint:
+    <<: *app
+    ports: []
+    env_file: [.env, secrets/audit.env]   # different Vault identity from the web app
+    command: sh -c "while true; do python manage.py audit_checkpoint || true; sleep 300; done"
+
+volumes: {pgdata: {}, vaultdata: {}}

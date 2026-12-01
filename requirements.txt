@@ -1,0 +1,9 @@
+Django>=5.2,<5.3
+django-two-factor-auth[phonenumberslite]==1.18.1
+psycopg[binary]>=3.2
+requests>=2.32
+gunicorn>=22
+pytest>=8
+pytest-django>=4.8
+pyotp>=2.9
+locust>=2.29
